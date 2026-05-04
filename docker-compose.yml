@@ -1,0 +1,68 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: fdd-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: fabric-defect-backend:latest
+    container_name: fdd-service
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DEVICE=cpu          # change to 'cuda' if you mount a GPU
+      - USE_HALF=false      # FP16 only on CUDA
+      - NUM_WORKERS=2
+    volumes:
+      - ./backend/data:/app/data
+    command: ["python", "scripts/run_service.py"]
+
+  api:
+    image: fabric-defect-backend:latest
+    container_name: fdd-api
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DEVICE=cpu
+      - USE_HALF=false
+      - API_CORS_ORIGINS=http://localhost:5173,http://localhost:3000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/data:/app/data
+    command: ["python", "scripts/run_api.py"]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: http://localhost:8000
+        VITE_WS_URL: ws://localhost:8000
+    container_name: fdd-frontend
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "5173:80"
+
+volumes:
+  redis-data:
